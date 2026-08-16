@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>First Background Job - W7</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      background: #f4f4f5;
+      color: #27272a;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      margin: 0;
+    }
+    .card {
+      background: white;
+      padding: 2rem;
+      border-radius: 12px;
+      box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+      width: 100%;
+      max-width: 500px;
+    }
+    textarea {
+      width: 100%;
+      padding: 0.75rem;
+      border: 1px solid #d4d4d8;
+      border-radius: 8px;
+      margin-bottom: 1rem;
+      resize: vertical;
+    }
+    .controls { display: flex; gap: 1rem; margin-bottom: 1.5rem; }
+    button {
+      flex: 1;
+      background: #09f;
+      color: white;
+      border: none;
+      padding: 0.75rem;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-outline {
+      background: white;
+      color: #09f;
+      border: 2px solid #09f;
+    }
+    .status-box {
+      background: #fafafa;
+      border: 1px solid #e4e4e7;
+      padding: 1rem;
+      border-radius: 8px;
+      font-family: monospace;
+      font-size: 0.9rem;
+      white-space: pre-wrap;
+      min-height: 100px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.25rem 0.5rem;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: bold;
+      color: white;
+      margin-bottom: 0.5rem;
+    }
+    .badge.queued { background: #a1a1aa; }
+    .badge.processing { background: #eab308; }
+    .badge.completed { background: #22c55e; }
+    .badge.failed { background: #ef4444; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>AI Background Job Processor</h2>
+    <p style="font-size: 0.9rem; color: #71717a;">Demonstrates 202 Instant Reply, Background Worker, Status Polling, and Idempotency.</p>
+    
+    <textarea id="promptInput" rows="3" placeholder="Enter a prompt for the AI... (e.g. Write a haiku about queues)"></textarea>
+    
+    <div class="controls">
+      <button id="sendBtn" onclick="submitJob(false)">Send Job</button>
+      <button id="idempotentBtn" class="btn-outline" onclick="submitJob(true)">Send with Idempotency</button>
+    </div>
+
+    <div class="status-box">
+      <div id="statusBadge" class="badge" style="display:none;"></div>
+      <div id="logOutput">Ready...</div>
+    </div>
+  </div>
+
+  <script>
+    let pollInterval;
+    let currentIdempotencyKey = 'idempotent-test-key-' + Date.now(); // Generate a unique key per session
+
+    async function submitJob(useIdempotency) {
+      const prompt = document.getElementById('promptInput').value || "Say hello world";
+      const logOutput = document.getElementById('logOutput');
+      const badge = document.getElementById('statusBadge');
+      
+      clearInterval(pollInterval); // Stop any existing polling
+      
+      logOutput.innerText = "Dispatching request...";
+      badge.style.display = 'none';
+
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (useIdempotency) {
+          headers['Idempotency-Key'] = currentIdempotencyKey;
+        }
+
+        const res = await fetch('/api/process', {
+          method: 'POST',
+          headers: headers,
+          body: JSON.stringify({ prompt })
+        });
+        
+        const data = await res.json();
+        
+        if (res.status === 202) {
+          logOutput.innerText = `Received 202 Accepted.\nJob ID: ${data.jobId}\nMessage: ${data.message}\n\nStarting polling...`;
+          pollStatus(data.jobId);
+        } else {
+          logOutput.innerText = `Error: ${data.error}`;
+        }
+      } catch (e) {
+        logOutput.innerText = `Fetch error: ${e.message}`;
+      }
+    }
+
+    async function pollStatus(jobId) {
+      const logOutput = document.getElementById('logOutput');
+      const badge = document.getElementById('statusBadge');
+
+      pollInterval = setInterval(async () => {
+        try {
+          const res = await fetch(`/api/status/${jobId}`);
+          const data = await res.json();
+
+          badge.style.display = 'inline-block';
+          badge.className = `badge ${data.status}`;
+          badge.innerText = data.status.toUpperCase();
+
+          let logText = `Job ID: ${jobId}\nRetries: ${data.retries}\n`;
+          if (data.status === 'completed' || data.status === 'failed') {
+            clearInterval(pollInterval);
+            logText += `\nResult:\n${data.result}`;
+          }
+          
+          logOutput.innerText = logText;
+        } catch (e) {
+          console.error(e);
+        }
+      }, 1000);
+    }
+  </script>
+</body>
+</html>
